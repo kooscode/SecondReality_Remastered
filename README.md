@@ -218,7 +218,7 @@ merged their branches and relayed every note from the person watching the demo o
 on and off; a runner uploads a build, starts it, reads its serial log (frames a second and free memory for every part)
 and records the console's HDMI output through a capture card. The console found what xemu never would: frame rates
 far below xemu's, a float bug that corrupted pictures, a GPU hang and visual differences in 16-bit colour. The demo went
-from 13-30 frames a second in its heavy scenes on the first console run to 60 through most of it.
+from 13-30 FPS in some scenes during the first console runs to 60 FPS through most of it.
 
 **It made XODK better.** The remaster pushed XODK into fixes and features that every title now gets: the APU's float
 state saved around audio callbacks, draws clipped to the viewport, Z-cull for render targets, tiled colour and depth
