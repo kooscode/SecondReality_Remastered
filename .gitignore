@@ -1,0 +1,9 @@
+# Everything a build writes (make clean removes it)
+/build/
+
+# The XODK release the build downloads (Makefile, xodk_sdk)
+/third_party/xodk_sdk/
+
+# This machine's settings and notes
+/local.mk
+/WORKLOG.md
