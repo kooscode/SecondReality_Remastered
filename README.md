@@ -1,8 +1,8 @@
 # Second Reality Remastered
 
 <p align="center">
-  <img src="docs/images/remaster_sword.jpg" width="720" alt="Second Reality Remastered: the burning 3D sword rising out of the water among chrome orbs, captured from a real Xbox">
-  <br><sub>The sword rising out of the water, at 720p, captured from a real Xbox.</sub>
+  <a href="https://vimeo.com/1253400309"><img src="docs/images/remaster_video.jpg" width="720" alt="Watch the full demo on Vimeo: the burning 3D sword rising out of the water among chrome orbs, captured from a real Xbox"></a>
+  <br><sub><a href="https://vimeo.com/1253400309">Watch the whole demo on Vimeo</a>: 16 minutes at 720p60 with the music, captured from a real Xbox.</sub>
 </p>
 
 Future Crew's 1993 demo *Second Reality*, remastered for the original Xbox: every scene redrawn in native OpenGL on the
