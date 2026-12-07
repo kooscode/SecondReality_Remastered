@@ -22,10 +22,10 @@
 ROOT := $(realpath $(CURDIR))
 BUILD := $(ROOT)/build
 -include $(ROOT)/local.mk
-XODK_VERSION := 0.1.10
+XODK_VERSION := 0.1.11
 XODK_SDK_ZIP := xodk_v$(XODK_VERSION)_linux_x86_64
 XODK_SDK_URL := https://github.com/kooscode/xodk/releases/download/v$(XODK_VERSION)/$(XODK_SDK_ZIP).zip
-XODK_SDK_SHA256 := ccf4204e60b5ebdf76fe2f7c7f87b2a030e2ae55fc58faa234f6cf85c4a53fee
+XODK_SDK_SHA256 := 388b6a30147ab5e8bcfd5e088cd79a091f31ff588e07c900c7c3de1862822b09
 XODK_SDK_DIR := $(ROOT)/third_party/xodk_sdk
 XODK_SDK ?= $(XODK_SDK_DIR)/$(XODK_SDK_ZIP)/xodk
 PORT_DIR := $(ROOT)/third_party/second_reality_port
