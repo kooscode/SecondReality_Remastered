@@ -24,10 +24,11 @@ enum class Surface : uint8_t {
     METAL,        // riveted metal panels, no windows
     ROOF,         // gravel and membrane seams, vents
     PAVING,       // stone slabs
-    ASPHALT,      // streets: one city block's repeat, a dashed line down the middle of its streets
+    ASPHALT,      // streets: worn tarmac, no markings (they are painted on as a surface of their own)
     HULL,         // a ship's plating: sections, plates and panel lines, vents, trenches of machinery, grime; alpha its gloss
     BARK,         // a tree's bark: ridges between furrows
     CHROME,       // polished metal: half lit, half reflection (alpha a little over a half)
+    ROAD_PAINT,   // a street's dashed middle line: s along it, a dash and the tarmac after it in each repeat
 };
 
 // A number from 0 to 1 hashed from a, b and seed: the same each time, as unrelated as noise to its neighbours'.

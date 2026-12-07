@@ -347,28 +347,34 @@ void PaintPaving(Canvas &canvas, Vector3 tint)
     }
 }
 
-// One block of the city: its streets along the left (s below a sixth) and bottom (t below a sixth) edges, each with a
-// dashed line down its middle; the rest lies under the plazas.
+// Worn tarmac, the same all over, so it can cover any street of the city without seams or markings in the wrong
+// places.
 void PaintAsphalt(Canvas &canvas, Vector3 tint)
 {
-    constexpr float STREET = SIZE / 6.0f;
-    constexpr float MIDDLE = STREET / 2.0f;
     for (int y = 0; y < SIZE; y++) {
         for (int x = 0; x < SIZE; x++) {
             float grain = Fractal(x, y, 64, 3, 81u, SIZE);
             float wear = Fractal(x, y, 8, 2, 82u, SIZE);
-            Vector3 colour = tint * (0.75f + 0.3f * grain + 0.15f * wear);
             float stones = Fractal(x, y, 128, 2, 83u, SIZE);
-            float height = 0.5f + 0.08f * grain + 0.1f * stones;
-            auto across = static_cast<float>(x) + 0.5f;
-            auto along = static_cast<float>(y) + 0.5f;
-            bool alongStreet = across < STREET && along >= STREET && std::fabs(across - MIDDLE) < 1.3f && std::fmod(along, 17.0f) < 9.0f;
-            bool acrossStreet = along < STREET && across >= STREET && std::fabs(along - MIDDLE) < 1.3f && std::fmod(across, 17.0f) < 9.0f;
-            if (alongStreet || acrossStreet) {
-                colour = Vector3{0.82f, 0.8f, 0.7f} * (0.85f + 0.15f * wear);
-                height = 0.55f;
-            }
-            Paint(canvas, x, y, colour, 0.0f, height);
+            Vector3 colour = tint * (0.75f + 0.3f * grain + 0.15f * wear);
+            Paint(canvas, x, y, colour, 0.0f, 0.5f + 0.08f * grain + 0.1f * stones);
+        }
+    }
+}
+
+// A street's middle line: s along it, one dash and the gap after it in each repeat (the dash a little over half), the
+// gap the street's tarmac (the look's tint is the paint's: the tarmac's darker grey is in the texels).
+void PaintRoadPaint(Canvas &canvas, Vector3 tint)
+{
+    constexpr float DASH = 0.525f;
+    constexpr float TARMAC = 0.3f;
+    for (int y = 0; y < SIZE; y++) {
+        for (int x = 0; x < SIZE; x++) {
+            float wear = Fractal(x, y, 16, 3, 121u, SIZE);
+            float grain = Fractal(x, y, 64, 3, 81u, SIZE);
+            bool dash = (static_cast<float>(x) + 0.5f) / SIZE < DASH;
+            float tone = dash ? 0.82f + 0.12f * wear : TARMAC * (0.75f + 0.3f * grain);
+            Paint(canvas, x, y, tint * tone, 0.0f, dash ? 0.56f : 0.5f + 0.08f * grain);
         }
     }
 }
@@ -958,6 +964,9 @@ SurfaceTexels PaintSurface(Surface surface, Vector3 tint, int size)
         break;
     case Surface::CHROME:
         PaintChrome(canvas, tint);
+        break;
+    case Surface::ROAD_PAINT:
+        PaintRoadPaint(canvas, tint);
         break;
     }
     std::vector<uint8_t> normals(static_cast<size_t>(size * size) * 4);

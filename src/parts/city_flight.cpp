@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <tuple>
 #include <vector>
 
 #include "demo/preparation.hpp"
@@ -165,9 +166,10 @@ enum class Look : uint8_t {
     ASPHALT,
     HULL,
     CHROME,
+    ROAD_PAINT,
 };
 
-constexpr int LOOKS = 11;
+constexpr int LOOKS = 12;
 
 // A look's surface and tint, the units its texture repeats over, and how much of the sky its glass reflects.
 struct LookStyle {
@@ -189,6 +191,7 @@ constexpr std::array<LookStyle, LOOKS> STYLES = {
     LookStyle{scene::Surface::ASPHALT, {0.27f, 0.27f, 0.28f}, 6000.0f, 0.0f},
     LookStyle{scene::Surface::HULL, {0.55f, 0.57f, 0.6f}, 900.0f, 0.0f},
     LookStyle{scene::Surface::CHROME, {1.0f, 1.0f, 1.0f}, 2000.0f, 0.95f},
+    LookStyle{scene::Surface::ROAD_PAINT, {0.86f, 0.85f, 0.78f}, 400.0f, 0.0f},
 };
 
 // The surfaces' textures and then the trees' leaves (MAKE_STEPS in all): painted and compressed ahead, through JPLOGO,
@@ -684,120 +687,164 @@ CityBatch Upload(const std::vector<scene::BumpedVertex> &vertices)
     return batch;
 }
 
-// The streets: asphalt with its markings lined up with the plazas, only where it shows between the blocks' paving (as
-// one plane under the whole city it was drawn, every pixel shaded, under every slab: a third of the ground's cost), in
-// a quad a block long so the haze shades it smoothly. Streets across run the whole way; those along stop at them.
-void AddGround(std::vector<scene::BumpedVertex> &vertices)
+// --- The ground
+
+// A rectangle of the ground seen from above.
+struct Area {
+    float x0;
+    float y0;
+    float x1;
+    float y1;
+};
+
+// Whether a and b, b grown by margin each way, overlap.
+bool Overlaps(const Area &a, const Area &b, float margin)
 {
-    constexpr float LOW_X = STREET_X + FIRST_COLUMN * BLOCK;
-    constexpr float HIGH_X = STREET_X + (FIRST_COLUMN + BLOCKS) * BLOCK;
-    constexpr float LOW_Y = STREET_Y + FIRST_ROW * BLOCK;
-    constexpr float HIGH_Y = STREET_Y + (FIRST_ROW + BLOCKS) * BLOCK;
+    return a.x0 < b.x1 + margin && b.x0 - margin < a.x1 && a.y0 < b.y1 + margin && b.y0 - margin < a.y1;
+}
+
+// The ground's extent: the blocks the generated streets run between.
+constexpr Area GROUND{STREET_X + FIRST_COLUMN * BLOCK, STREET_Y + FIRST_ROW * BLOCK, STREET_X + (FIRST_COLUMN + BLOCKS) * BLOCK,
+                      STREET_Y + (FIRST_ROW + BLOCKS) * BLOCK};
+
+// How far apart (at most) two 1993 plazas stand across a street between them, and how much of their edges must face
+// each other for it to be one.
+constexpr float STREET_GAP_LEAST = 400.0f;
+constexpr float STREET_GAP_MOST = 1800.0f;
+constexpr float STREET_FACING = 1000.0f;
+
+// The markings: a strip PAINT_WIDTH wide down the middle of each street, a little over the asphalt, its texture a dash
+// and a gap every ROAD_PAINT size along it.
+constexpr float PAINT_WIDTH = 60.0f;
+constexpr float PAINT_HEIGHT = 3.0f;
+
+// A level quad of the ground from (x0, y0) to (x1, y1) at height, its texture repeating every size units from the
+// world's origin (so neighbouring quads meet without a seam), lit, onto vertices.
+void AddLevelQuad(float x0, float y0, float x1, float y1, float height, float size, std::vector<scene::BumpedVertex> &vertices)
+{
     Vector3 up{0.0f, 0.0f, 1.0f};
     Matrix4 identity = xodk::math::MakeIdentity();
-    auto addQuad = [&](float x0, float y0, float x1, float y1) {
-        x0 = std::max(x0, LOW_X);
-        x1 = std::min(x1, HIGH_X);
-        y0 = std::max(y0, LOW_Y);
-        y1 = std::min(y1, HIGH_Y);
-        if (x0 >= x1 || y0 >= y1)
+    const Vector3 points[6] = {{x0, y0, height}, {x1, y0, height}, {x1, y1, height}, {x0, y0, height}, {x1, y1, height}, {x0, y1, height}};
+    for (const Vector3 &point : points) {
+        scene::FramedCorner corner{point, up, Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 1.0f, 0.0f}, {point.x / size, point.y / size}};
+        vertices.push_back(scene::LightFacadeCorner(corner, identity, SUN, SkyLightOn(point, up)));
+    }
+}
+
+// The middle line of a street from from to to along y (across true) or along x, at middle the other way: one strip,
+// its dashes placed by their distance from the world's origin, so the lines of streets meeting end to end run on
+// without a break.
+void AddMiddleLine(float from, float to, float middle, bool across, std::vector<scene::BumpedVertex> &vertices)
+{
+    if (to <= from)
+        return;
+    float size = STYLES[static_cast<size_t>(Look::ROAD_PAINT)].size;
+    Vector3 up{0.0f, 0.0f, 1.0f};
+    Vector3 along = across ? Vector3{0.0f, 1.0f, 0.0f} : Vector3{1.0f, 0.0f, 0.0f};
+    Vector3 side = xodk::math::Cross(up, along);
+    Matrix4 identity = xodk::math::MakeIdentity();
+    float half = PAINT_WIDTH / 2.0f;
+    // Corners: (distance along, offset across), counter-clockwise from above.
+    const float corners[6][2] = {{from, -half}, {to, -half}, {to, half}, {from, -half}, {to, half}, {from, half}};
+    for (const auto &corner : corners) {
+        Vector3 point = along * corner[0] + side * corner[1] + (across ? Vector3{middle, 0.0f, PAINT_HEIGHT} : Vector3{0.0f, middle, PAINT_HEIGHT});
+        scene::FramedCorner framed{point, up, along, side, {corner[0] / size, 0.5f + corner[1] / PAINT_WIDTH * 0.5f}};
+        vertices.push_back(scene::LightFacadeCorner(framed, identity, SUN, SkyLightOn(point, up)));
+    }
+}
+
+// The ground: asphalt, paving slabs and the streets' markings, fitted round the 1993 plazas (their triangles' bounds in
+// plazas). Where they stand, the 1993 city lays out the streets, the gaps between its plazas, which are not on one grid
+// (some plazas are turned a little): asphalt covers that whole area under them, unbroken, and the markings run down the
+// middle of each gap. Round it, the city goes on as blocks of paving between a grid of streets lined up with the
+// plazas, out past the haze. Asphalt and paving are laid only where they show: as one plane under the whole city every
+// pixel of it was shaded under every slab.
+void AddGround(const std::vector<Area> &plazas, std::vector<scene::BumpedVertex> &asphalt, std::vector<scene::BumpedVertex> &paving,
+               std::vector<scene::BumpedVertex> &paint)
+{
+    float asphaltSize = STYLES[static_cast<size_t>(Look::ASPHALT)].size;
+    // The 1993 city's area, wide enough round its plazas to take every block whose slab is left out near them.
+    Area old{1e30f, 1e30f, -1e30f, -1e30f};
+    for (const Area &plaza : plazas)
+        old = Area{std::min(old.x0, plaza.x0), std::min(old.y0, plaza.y0), std::max(old.x1, plaza.x1), std::max(old.y1, plaza.y1)};
+    constexpr float AROUND = STREET_GAP_MOST + BLOCK;
+    old = Area{old.x0 - AROUND, old.y0 - AROUND, old.x1 + AROUND, old.y1 + AROUND};
+    auto nearPlaza = [&](const Area &area, float margin) {
+        return std::any_of(plazas.begin(), plazas.end(), [&](const Area &plaza) {
+            return Overlaps(area, plaza, margin);
+        });
+    };
+    // Asphalt under the 1993 city, a quad a block across so the haze shades it smoothly.
+    for (float x = old.x0; x < old.x1; x += BLOCK) {
+        for (float y = old.y0; y < old.y1; y += BLOCK)
+            AddLevelQuad(x, y, std::min(x + BLOCK, old.x1), std::min(y + BLOCK, old.y1), 0.0f, asphaltSize, asphalt);
+    }
+    // The generated grid's streets round it: across (constant x) the whole block long, along (constant y) between the
+    // streets across, each with its markings, except where the 1993 city's area takes over.
+    auto outside = [&](float from, float to, float middle, bool across, auto &&add) {
+        // The stretch from from to to, less the part inside the 1993 city's area.
+        bool crosses = across ? middle > old.x0 && middle < old.x1 : middle > old.y0 && middle < old.y1;
+        float low = across ? old.y0 : old.x0;
+        float high = across ? old.y1 : old.x1;
+        if (!crosses || to <= low || from >= high) {
+            add(from, to);
             return;
-        const Vector3 points[6] = {{x0, y0, 0.0f}, {x1, y0, 0.0f}, {x1, y1, 0.0f}, {x0, y0, 0.0f}, {x1, y1, 0.0f}, {x0, y1, 0.0f}};
-        for (const Vector3 &point : points) {
-            scene::FramedCorner corner{point, up, Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 1.0f, 0.0f},
-                                       {(point.x - STREET_X) / BLOCK, (point.y - STREET_Y) / BLOCK}};
-            vertices.push_back(scene::LightFacadeCorner(corner, identity, SUN, SkyLightOn(point, up)));
         }
+        if (from < low)
+            add(from, low);
+        if (to > high)
+            add(high, to);
     };
     for (int line = 0; line <= BLOCKS; line++) {
         float across = STREET_X + static_cast<float>(FIRST_COLUMN + line) * BLOCK;
         float along = STREET_Y + static_cast<float>(FIRST_ROW + line) * BLOCK;
         for (int block = 0; block < BLOCKS; block++) {
-            // The street across (constant x) the whole block long, and the one along (constant y) between the streets
-            // across.
             float y0 = STREET_Y + static_cast<float>(FIRST_ROW + block) * BLOCK;
-            addQuad(across - KERB, y0, across + STREET_WIDTH + KERB, y0 + BLOCK);
+            if (across + STREET_WIDTH + KERB <= GROUND.x1) {
+                float middle = across + STREET_WIDTH / 2.0f;
+                outside(y0, y0 + BLOCK, middle, true, [&](float from, float to) {
+                    AddLevelQuad(across - KERB, from, across + STREET_WIDTH + KERB, to, 0.0f, asphaltSize, asphalt);
+                });
+                outside(y0 + STREET_WIDTH, y0 + BLOCK, middle, true, [&](float from, float to) {
+                    AddMiddleLine(from, to, middle, true, paint);
+                });
+            }
             float x0 = STREET_X + static_cast<float>(FIRST_COLUMN + block) * BLOCK;
-            addQuad(x0 + STREET_WIDTH + KERB, along - KERB, x0 + BLOCK - KERB, along + STREET_WIDTH + KERB);
+            if (along + STREET_WIDTH + KERB <= GROUND.y1) {
+                float middle = along + STREET_WIDTH / 2.0f;
+                outside(x0 + STREET_WIDTH + KERB, x0 + BLOCK - KERB, middle, false, [&](float from, float to) {
+                    AddLevelQuad(from, along - KERB, to, along + STREET_WIDTH + KERB, 0.0f, asphaltSize, asphalt);
+                });
+                outside(x0 + STREET_WIDTH, x0 + BLOCK, middle, false, [&](float from, float to) {
+                    AddMiddleLine(from, to, middle, false, paint);
+                });
+            }
         }
     }
-}
-
-// The blocks between the streets, paved: a slab of the plazas' stone in each, a little above the asphalt and below the
-// 1993 plazas, so the ground past the 1993 city reads as more of it.
-// Whether point (x, y) lies in one of the triangles of plazas (three corners each, seen from above) numbered in near.
-bool OnPlaza(float x, float y, const std::vector<Vector3> &plazas, const std::vector<size_t> &near)
-{
-    for (size_t first : near) {
-        const Vector3 &a = plazas[first];
-        const Vector3 &b = plazas[first + 1];
-        const Vector3 &c = plazas[first + 2];
-        float d1 = (x - b.x) * (a.y - b.y) - (a.x - b.x) * (y - b.y);
-        float d2 = (x - c.x) * (b.y - c.y) - (b.x - c.x) * (y - c.y);
-        float d3 = (x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y);
-        bool negative = d1 < 0.0f || d2 < 0.0f || d3 < 0.0f;
-        bool positive = d1 > 0.0f || d2 > 0.0f || d3 > 0.0f;
-        if (!(negative && positive))
-            return true;
-    }
-    return false;
-}
-
-// Whether the 1993 plazas cover the rectangle from (x0, y0) to (x1, y1): its middle, corners and edges' middles lie on
-// them.
-bool CoveredByPlazas(float x0, float y0, float x1, float y1, const std::vector<Vector3> &plazas, const std::vector<size_t> &near)
-{
-    if (near.empty())
-        return false;
-    for (float u : {0.0f, 0.5f, 1.0f}) {
-        for (float v : {0.0f, 0.5f, 1.0f}) {
-            if (!OnPlaza(x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, plazas, near))
-                return false;
-        }
-    }
-    return true;
-}
-
-// plazas: the 1993 plazas' triangles in the world, three corners each; a block they cover has no slab of its own (it
-// would be shaded under them at every pixel for nothing).
-void AddBlockPaving(std::vector<scene::BumpedVertex> &vertices, const std::vector<Vector3> &plazas)
-{
-    constexpr float HEIGHT = 15.0f;
-    Vector3 up{0.0f, 0.0f, 1.0f};
-    const Vector3 normals[3] = {up, up, up};
-    Matrix4 identity = xodk::math::MakeIdentity();
-    // Each block's plaza triangles (their first corners' numbers), by the blocks their bounds overlap.
-    std::vector<std::vector<size_t>> nearBlock(static_cast<size_t>(BLOCKS * BLOCKS));
-    for (size_t first = 0; first + 2 < plazas.size(); first += 3) {
-        float lowX = std::min({plazas[first].x, plazas[first + 1].x, plazas[first + 2].x});
-        float highX = std::max({plazas[first].x, plazas[first + 1].x, plazas[first + 2].x});
-        float lowY = std::min({plazas[first].y, plazas[first + 1].y, plazas[first + 2].y});
-        float highY = std::max({plazas[first].y, plazas[first + 1].y, plazas[first + 2].y});
-        int column0 = std::max(static_cast<int>(std::floor((lowX - STREET_X) / BLOCK)) - FIRST_COLUMN, 0);
-        int column1 = std::min(static_cast<int>(std::floor((highX - STREET_X) / BLOCK)) - FIRST_COLUMN, BLOCKS - 1);
-        int row0 = std::max(static_cast<int>(std::floor((lowY - STREET_Y) / BLOCK)) - FIRST_ROW, 0);
-        int row1 = std::min(static_cast<int>(std::floor((highY - STREET_Y) / BLOCK)) - FIRST_ROW, BLOCKS - 1);
-        for (int row = row0; row <= row1; row++) {
-            for (int column = column0; column <= column1; column++)
-                nearBlock[static_cast<size_t>(row * BLOCKS + column)].push_back(first);
-        }
-    }
+    // The blocks' paving slabs, a little above the asphalt and below the 1993 plazas: none at a plaza or the street round
+    // it, where the 1993 layout decides.
+    constexpr float SLAB_HEIGHT = 15.0f;
+    float pavingSize = STYLES[static_cast<size_t>(Look::PAVING)].size;
     for (int row = FIRST_ROW; row < FIRST_ROW + BLOCKS; row++) {
         for (int column = FIRST_COLUMN; column < FIRST_COLUMN + BLOCKS; column++) {
-            float x0 = STREET_X + static_cast<float>(column) * BLOCK + STREET_WIDTH + KERB;
-            float x1 = STREET_X + static_cast<float>(column + 1) * BLOCK - KERB;
-            float y0 = STREET_Y + static_cast<float>(row) * BLOCK + STREET_WIDTH + KERB;
-            float y1 = STREET_Y + static_cast<float>(row + 1) * BLOCK - KERB;
-            const std::vector<size_t> &near = nearBlock[static_cast<size_t>((row - FIRST_ROW) * BLOCKS + column - FIRST_COLUMN)];
-            if (CoveredByPlazas(x0, y0, x1, y1, plazas, near))
+            Area slab{STREET_X + static_cast<float>(column) * BLOCK + STREET_WIDTH + KERB, STREET_Y + static_cast<float>(row) * BLOCK + STREET_WIDTH + KERB,
+                      STREET_X + static_cast<float>(column + 1) * BLOCK - KERB, STREET_Y + static_cast<float>(row + 1) * BLOCK - KERB};
+            if (nearPlaza(slab, STREET_GAP_MOST))
                 continue;
-            const Vector3 triangles[2][3] = {{{x0, y0, HEIGHT}, {x1, y0, HEIGHT}, {x1, y1, HEIGHT}}, {{x0, y0, HEIGHT}, {x1, y1, HEIGHT}, {x0, y1, HEIGHT}}};
-            for (const auto &triangle : triangles) {
-                scene::FramedCorner corners[3];
-                scene::FrameTriangle(triangle, normals, STYLES[static_cast<size_t>(Look::PAVING)].size, corners);
-                for (const scene::FramedCorner &corner : corners)
-                    vertices.push_back(scene::LightFacadeCorner(corner, identity, SUN, SkyLightOn(corner.position, up)));
-            }
+            AddLevelQuad(slab.x0, slab.y0, slab.x1, slab.y1, SLAB_HEIGHT, pavingSize, paving);
+        }
+    }
+    // The markings of the 1993 streets: down the middle of each gap where two plazas face each other across a street.
+    for (const Area &a : plazas) {
+        for (const Area &b : plazas) {
+            float gapAcross = b.x0 - a.x1;
+            float facingAcross = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
+            if (gapAcross >= STREET_GAP_LEAST && gapAcross <= STREET_GAP_MOST && facingAcross >= STREET_FACING)
+                AddMiddleLine(std::max(a.y0, b.y0), std::min(a.y1, b.y1), (a.x1 + b.x0) / 2.0f, true, paint);
+            float gapAlong = b.y0 - a.y1;
+            float facingAlong = std::min(a.x1, b.x1) - std::max(a.x0, b.x0);
+            if (gapAlong >= STREET_GAP_LEAST && gapAlong <= STREET_GAP_MOST && facingAlong >= STREET_FACING)
+                AddMiddleLine(std::max(a.x0, b.x0), std::min(a.x1, b.x1), (a.y1 + b.y0) / 2.0f, false, paint);
         }
     }
 }
@@ -859,8 +906,7 @@ void BuildStillCity()
     std::vector<LeafVertex> leaves;
     trees.clear();
     leafIndices.clear();
-    AddGround(byLook[static_cast<size_t>(Look::ASPHALT)]);
-    std::vector<Vector3> plazas;
+    std::vector<Area> plazas;
     // Each still shape once per pose: the 1993 scene shows copies of a shape in one place at different times.
     std::vector<std::pair<int, std::vector<int32_t>>> placed;
     nameObjects.clear();
@@ -889,12 +935,28 @@ void BuildStillCity()
             groundRank++;
             lift = 1.5f * static_cast<float>(groundRank);
             Matrix4 model = scene::PoseTransform(poses[object]);
-            for (const scene::VisuCorner &corner : shape.corners)
-                plazas.push_back(xodk::math::TransformPoint(model, Vector3{corner.position[0], corner.position[1], corner.position[2]}));
+            for (size_t first = 0; first + 2 < shape.corners.size(); first += 3) {
+                Area area{1e30f, 1e30f, -1e30f, -1e30f};
+                for (size_t index = first; index < first + 3; index++) {
+                    const float *position = shape.corners[index].position;
+                    Vector3 world = xodk::math::TransformPoint(model, Vector3{position[0], position[1], position[2]});
+                    area = Area{std::min(area.x0, world.x), std::min(area.y0, world.y), std::max(area.x1, world.x), std::max(area.y1, world.y)};
+                }
+                plazas.push_back(area);
+            }
         }
         LightStill(FrameShape(shape, scene::PoseTransform(poses[object]), lift), IsName(shape) ? nameByLook : byLook);
     }
-    AddBlockPaving(byLook[static_cast<size_t>(Look::PAVING)], plazas);
+    // A plaza's two triangles share its bounds: once each.
+    std::sort(plazas.begin(), plazas.end(), [](const Area &a, const Area &b) {
+        return std::tie(a.x0, a.y0, a.x1, a.y1) < std::tie(b.x0, b.y0, b.x1, b.y1);
+    });
+    plazas.erase(std::unique(plazas.begin(), plazas.end(),
+                             [](const Area &a, const Area &b) {
+                                 return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1;
+                             }),
+                 plazas.end());
+    AddGround(plazas, byLook[static_cast<size_t>(Look::ASPHALT)], byLook[static_cast<size_t>(Look::PAVING)], byLook[static_cast<size_t>(Look::ROAD_PAINT)]);
     for (size_t look = 0; look < static_cast<size_t>(LOOKS); look++) {
         stillCity[look] = Upload(byLook[look]);
         nameBatch[look] = Upload(nameByLook[look]);
@@ -1269,7 +1331,7 @@ void RenderShadowMap(const Matrix4 &view)
     glPolygonOffset(2.0f, 8.0f);
     for (size_t look = 0; look < static_cast<size_t>(LOOKS); look++) {
         // The streets and plazas only receive shadows.
-        if (look == static_cast<size_t>(Look::ASPHALT) || look == static_cast<size_t>(Look::PAVING))
+        if (look == static_cast<size_t>(Look::ASPHALT) || look == static_cast<size_t>(Look::PAVING) || look == static_cast<size_t>(Look::ROAD_PAINT))
             continue;
         DrawCells(stillCity[look], true, true);
         if (nameShown)
